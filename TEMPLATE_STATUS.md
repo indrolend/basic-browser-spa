@@ -1,6 +1,7 @@
 # Template distillation status
 
-The primary root application is now a neutral runnable template baseline.
+This records the historical template checkpoint. The current root page selects
+the Indrolend catalog. The reusable neutral starter remains in `js/content.js`.
 
 Observed baseline at `c14e8c6`:
 
