@@ -13,6 +13,7 @@
 
 html, body {
   touch-action: manipulation;
+  overscroll-behavior: none;
 }
 
 body {
@@ -71,6 +72,7 @@ body {
   justify-content: center;
   width: 100%;
   touch-action: none;
+  contain: layout paint;
 }
 
 #spa-item-nav {
@@ -121,6 +123,8 @@ body {
   min-height: 320px;
   text-align: center;
   cursor: grab;
+  will-change: transform, opacity;
+  transform: translateZ(0);
 }
 
 .spa-hero:active {
