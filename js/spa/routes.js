@@ -47,7 +47,7 @@ window.__INDROLEND_ROUTES__ = {
       label: 'spotify',
       transitionSource: 'canvasPoster',
       scroll: { mode: 'none', edgeGatedSwipe: false },
-      clickAction: 'https://open.spotify.com/artist/59X3431NBfd6xWMc3Zlh0v'
+      clickAction: 'https://open.spotify.com/artist/3wwQ3VG4zjT53hqyBTbbfp?si=0M-ijLwSR4-5tzPEgWtnNw'
     },
     'music/appleMusic': {
       label: 'apple music',
