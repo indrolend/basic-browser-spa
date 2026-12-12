@@ -4,7 +4,7 @@
 
 (function () {
   var META = {
-    spotify:    { label: 'spotify',     type: 'canvas', url: 'https://open.spotify.com/artist/59X3431NBfd6xWMc3Zlh0v', platform: 'spotify'    },
+    spotify:    { label: 'spotify',     type: 'canvas', url: 'https://open.spotify.com/artist/3wwQ3VG4zjT53hqyBTbbfp?si=0M-ijLwSR4-5tzPEgWtnNw', platform: 'spotify'    },
     appleMusic: { label: 'apple music', type: 'canvas', url: 'https://music.apple.com/us/artist/onliner/1663334902',   platform: 'applemusic' },
     bandcamp:   { label: 'bandcamp',    type: 'canvas', url: 'https://indrolend.bandcamp.com',                         platform: 'bandcamp'   },
     soundcloud: { label: 'soundcloud',  type: 'text',   overlay: 'soundcloudArchiveMenu' }
