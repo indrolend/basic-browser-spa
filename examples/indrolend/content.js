@@ -24,7 +24,7 @@ export const SPA_SECTIONS = defineContent([
   {
     id: 'music', label: 'Music',
     items: [
-      { id: 'spotify', label: 'Spotify', hero: { kind: 'image', src: './assets/icons/Spotifylogospin.gif' }, clickAction: 'https://open.spotify.com/artist/59X3431NBfd6xWMc3Zlh0v' },
+      { id: 'spotify', label: 'Spotify', hero: { kind: 'image', src: './assets/icons/Spotifylogospin.gif' }, clickAction: 'https://open.spotify.com/artist/3wwQ3VG4zjT53hqyBTbbfp?si=0M-ijLwSR4-5tzPEgWtnNw' },
       { id: 'appleMusic', label: 'Apple Music', hero: { kind: 'image', src: './assets/icons/Applemusiclogospin.gif' }, clickAction: 'https://music.apple.com/us/artist/onliner/1663334902' },
       { id: 'bandcamp', label: 'Bandcamp', hero: { kind: 'image', src: './assets/icons/bandcamplogospin.gif' }, clickAction: 'https://indrolend.bandcamp.com' },
       { id: 'soundcloud', label: 'SoundCloud', hero: { kind: 'image', src: './assets/icons/soundcloudlogospin.gif' }, clickAction: 'overlay:soundcloudArchiveMenu' }
