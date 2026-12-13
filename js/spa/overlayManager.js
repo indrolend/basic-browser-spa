@@ -137,9 +137,6 @@
 
     if (closeBtn) closeBtn.focus();
 
-    if (window.__SPA_ImportantWords) {
-      window.__SPA_ImportantWords.init(overlay);
-    }
   }
 
   function buildProbe(id, payload, options) {

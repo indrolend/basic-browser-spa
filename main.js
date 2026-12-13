@@ -1,3 +1,4 @@
+import { mountField } from './js/spa/engines/expressive-field.js';
 // Basic Browser SPA runtime. Replace js/content.js to provide another site map;
 // navigation and rendering behavior remain here.
 import { createAdapterLoader } from './js/spa/adapterLoader.js';
@@ -27,11 +28,6 @@ let currentItemIdx = 0;
 let isTransitioning = false;
 let queuedTarget = null;
 let activeTarget = null;
-let homeSectionLocked = false;
-let currentHeroSurface = null;
-let currentHeroSurfaceKey = null;
-let currentHeroSurfaceFrameId = null;
-let currentHeroSurfaceTrackingKey = null;
 let lastDesktopNavInputAt = 0;
 let activeGifPlayback = null;
 let giflerLoaderPromise = null;
@@ -40,10 +36,10 @@ let preparedToGifKey = null;
 
 // ─── Slingshot pull state ─────────────────────────────────────────────────────
 let isPulling = false;
-let pullTargetSectionIdx = null;
-let pullTargetItemIdx = null;
+
+
 let pullFromSurface = null;
-let pullToSurface = null;
+
 let pullFromSurfacePromise = null;
 let pullToSurfacePromise = null;
 let pullPreviewParticlesBase = null; // sampled once when Phase B begins
@@ -69,12 +65,10 @@ async function exitGameToCurrentItem() {
     renderHeroDOM(currentSectionIdx, currentItemIdx);
     updateSectionNav(currentSectionIdx);
     updateItemDots(currentSectionIdx, currentItemIdx);
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
     return;
   }
 
   isTransitioning = true;
-  stopCurrentHeroSurfaceTracking();
 
   try {
     const [fromSurface, toSurface] = await Promise.all([
@@ -124,7 +118,6 @@ async function exitGameToCurrentItem() {
     updateItemDots(currentSectionIdx, currentItemIdx);
   } finally {
     isTransitioning = false;
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
   }
 }
 
@@ -142,7 +135,6 @@ async function closeOverlayWithTransition() {
   }
 
   isTransitioning = true;
-  stopCurrentHeroSurfaceTracking();
 
   try {
     const currentHeroSpec = getHeroSpec(currentSectionIdx, currentItemIdx);
@@ -192,7 +184,6 @@ async function closeOverlayWithTransition() {
     window.__SPA_Overlay.close();
   } finally {
     isTransitioning = false;
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
   }
 }
 
@@ -219,7 +210,6 @@ window.__SPA_EnterCurrentGame = () => { void enterCurrentGameWithTransition(); }
 // Restore the currently selected SPA hero after an inline overlay closes.
 window.__SPA_RestoreCurrentItemHero = () => {
   renderHeroDOM(currentSectionIdx, currentItemIdx);
-  startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
 };
 // Close the current inline overlay by transitioning back to the active hero.
 window.__SPA_CloseCurrentOverlayWithTransition = () => { void closeOverlayWithTransition(); };
@@ -294,7 +284,6 @@ async function enterCurrentGameWithTransition() {
   }
 
   isTransitioning = true;
-  stopCurrentHeroSurfaceTracking();
 
   try {
     const heroContainer = document.getElementById('spa-hero-container');
@@ -328,7 +317,6 @@ async function enterCurrentGameWithTransition() {
     window.__SPA_Views?.games?.onEnterGame?.();
   } finally {
     isTransitioning = false;
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
   }
 }
 
@@ -350,7 +338,6 @@ async function openOverlayWithTransition(action) {
   }
 
   isTransitioning = true;
-  stopCurrentHeroSurfaceTracking();
 
   try {
     const overlayProbe = window.__SPA_Overlay.buildProbe?.(overlayId, {}, { inline: true });
@@ -397,7 +384,6 @@ async function openOverlayWithTransition(action) {
     }
   } finally {
     isTransitioning = false;
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
   }
 }
 
@@ -422,30 +408,21 @@ function runItemClickAction(action) {
 }
 
 function getNextTarget(sectionIdx, itemIdx) {
-  const section = SPA_SECTIONS[sectionIdx];
-  if (itemIdx < section.items.length - 1) {
+  if (itemIdx + 1 < SPA_SECTIONS[sectionIdx].items.length) {
     return { sectionIdx, itemIdx: itemIdx + 1 };
   }
-
-  const navSections = SPA_SECTIONS
-    .map((_, idx) => idx)
-    .filter((idx) => !homeSectionLocked || idx !== 0);
-  const navPos = Math.max(0, navSections.indexOf(sectionIdx));
-  const nextSectionIdx = navSections[(navPos + 1) % navSections.length];
-  return { sectionIdx: nextSectionIdx, itemIdx: 0 };
+  return {
+    sectionIdx: (sectionIdx + 1) % SPA_SECTIONS.length,
+    itemIdx: 0
+  };
 }
 
 function getPrevTarget(sectionIdx, itemIdx) {
   if (itemIdx > 0) {
     return { sectionIdx, itemIdx: itemIdx - 1 };
   }
-
-  const navSections = SPA_SECTIONS
-    .map((_, idx) => idx)
-    .filter((idx) => !homeSectionLocked || idx !== 0);
-  const navPos = Math.max(0, navSections.indexOf(sectionIdx));
-  const prevSectionIdx = navSections[(navPos - 1 + navSections.length) % navSections.length];
-  return { sectionIdx: prevSectionIdx, itemIdx: SPA_SECTIONS[prevSectionIdx].items.length - 1 };
+  const prev = (sectionIdx + SPA_SECTIONS.length - 1) % SPA_SECTIONS.length;
+  return { sectionIdx: prev, itemIdx: SPA_SECTIONS[prev].items.length - 1 };
 }
 
 function createTextProbe(text) {
@@ -650,100 +627,6 @@ function prepareToGifCanvas(sectionIdx, itemIdx, src, width = 320, height = 320)
   return canvas;
 }
 
-async function refreshCurrentHeroSurface(sectionIdx, itemIdx) {
-  const surfaceKey = getHeroSurfaceKey(sectionIdx, itemIdx);
-
-  try {
-    const input = buildHeroRenderInput(sectionIdx, itemIdx, 'from');
-    if (!input) {
-      currentHeroSurface = null;
-      currentHeroSurfaceKey = null;
-      return null;
-    }
-
-    const surface = await rasterizeHero(input);
-    currentHeroSurface = surface;
-    currentHeroSurfaceKey = surfaceKey;
-    return surface;
-  } catch (err) {
-    console.warn('Current hero surface refresh failed:', err);
-    currentHeroSurface = null;
-    currentHeroSurfaceKey = null;
-    return null;
-  }
-}
-
-function stopCurrentHeroSurfaceTracking() {
-  if (currentHeroSurfaceFrameId !== null) {
-    window.cancelAnimationFrame(currentHeroSurfaceFrameId);
-    currentHeroSurfaceFrameId = null;
-  }
-  currentHeroSurfaceTrackingKey = null;
-}
-
-function startCurrentHeroSurfaceTracking(sectionIdx, itemIdx) {
-  stopCurrentHeroSurfaceTracking();
-
-  const hero = getHeroSpec(sectionIdx, itemIdx);
-  if (!hero) {
-    currentHeroSurface = null;
-    currentHeroSurfaceKey = null;
-    return;
-  }
-
-  const surfaceKey = getHeroSurfaceKey(sectionIdx, itemIdx);
-  currentHeroSurfaceTrackingKey = surfaceKey;
-
-  if (hero.kind === 'text') {
-    // Procedural canvas heroes (e.g. asymptote) contain a live animated canvas
-    // whose pixel state changes every frame. Treat them like GIF heroes: skip
-    // the cache entirely so transitions always capture the current live frame.
-    if (isProceduralCanvasHero(sectionIdx, itemIdx)) {
-      currentHeroSurface = null;
-      currentHeroSurfaceKey = null;
-      spaDebug('[heroCapture] skipping cached surface tracking for procedural canvas hero');
-      return;
-    }
-    void refreshCurrentHeroSurface(sectionIdx, itemIdx);
-    return;
-  }
-
-  if (isGifHeroSpec(hero)) {
-    currentHeroSurface = null;
-    currentHeroSurfaceKey = null;
-    spaDebug('[heroCapture] skipping cached surface tracking for live GIF canvas hero');
-    return;
-  }
-
-  const trackFrame = () => {
-    if (
-      isTransitioning ||
-      currentHeroSurfaceTrackingKey !== surfaceKey ||
-      !isSameTarget({ sectionIdx, itemIdx }, { sectionIdx: currentSectionIdx, itemIdx: currentItemIdx })
-    ) {
-      currentHeroSurfaceFrameId = null;
-      return;
-    }
-
-    void refreshCurrentHeroSurface(sectionIdx, itemIdx).finally(() => {
-      if (
-        !isTransitioning &&
-        currentHeroSurfaceTrackingKey === surfaceKey &&
-        isSameTarget({ sectionIdx, itemIdx }, { sectionIdx: currentSectionIdx, itemIdx: currentItemIdx })
-      ) {
-        currentHeroSurfaceFrameId = window.requestAnimationFrame(trackFrame);
-      } else {
-        currentHeroSurfaceFrameId = null;
-      }
-    });
-  };
-
-  void refreshCurrentHeroSurface(sectionIdx, itemIdx).finally(() => {
-    if (!isTransitioning && currentHeroSurfaceTrackingKey === surfaceKey) {
-      currentHeroSurfaceFrameId = window.requestAnimationFrame(trackFrame);
-    }
-  });
-}
 
 /**
  * Builds a rasterizeHero input for a given section/item and transition phase.
@@ -817,19 +700,6 @@ async function buildHeroSurface(sectionIdx, itemIdx, phase) {
   const shouldForceLiveCanvasCapture  = phase === 'from' && isProceduralCanvasHero(sectionIdx, itemIdx);
 
   if (phase === 'from') {
-    const requestedSurfaceKey = getHeroSurfaceKey(sectionIdx, itemIdx);
-    const committedSurfaceKey = getHeroSurfaceKey(currentSectionIdx, currentItemIdx);
-    if (
-      !shouldForceLiveGifFromCapture &&
-      !shouldForceLiveCanvasCapture &&
-      requestedSurfaceKey === committedSurfaceKey &&
-      currentHeroSurface &&
-      currentHeroSurfaceKey === requestedSurfaceKey
-    ) {
-      spaDebug(`[heroCapture] reusing cached from-surface key=${requestedSurfaceKey}`);
-      return currentHeroSurface;
-    }
-
     if (shouldForceLiveGifFromCapture) {
       spaDebug('[heroCapture] forcing live GIF from-surface capture at transition start');
     }
@@ -864,7 +734,6 @@ function updateSectionNav(sectionIdx) {
 
   sectionNav.innerHTML = '';
   SPA_SECTIONS.forEach((sec, idx) => {
-    if (homeSectionLocked && idx === 0) return;
 
     const btn = document.createElement('button');
     btn.textContent = sec.label;
@@ -1064,6 +933,20 @@ import { rasterizeHero } from './js/spa/rasterizeHero.js';
 import { transition, transitionFromPull } from './js/spa/particleTransitionEngine.js';
 import { initSlingshot } from './js/spa/slingshotGesture.js';
 
+async function revealHero(heroContainer, transitionCanvas) {
+  heroContainer.style.visibility = 'visible';
+  heroContainer.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-out`;
+  transitionCanvas.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-in`;
+  await new Promise((resolve) => window.requestAnimationFrame(resolve));
+  heroContainer.style.opacity = '1';
+  transitionCanvas.style.opacity = '0';
+  await new Promise((resolve) => window.setTimeout(resolve, REVEAL_HANDOFF_FADE_MS));
+  transitionCanvas.style.display = 'none';
+  transitionCanvas.style.opacity = '1';
+  transitionCanvas.style.transition = '';
+  heroContainer.style.transition = '';
+}
+
 async function runHeroTransition(fromSurface, toSurface, transitionOptions = {}) {
   const heroContainer = document.getElementById('spa-hero-container');
   const transitionCanvas = document.getElementById('transition-canvas');
@@ -1097,26 +980,35 @@ async function runHeroTransition(fromSurface, toSurface, transitionOptions = {})
     if (typeof onBeforeReveal === 'function') {
       await onBeforeReveal();
     }
-    heroContainer.style.visibility = 'visible';
-    heroContainer.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-out`;
-    transitionCanvas.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-in`;
-    await new Promise((resolve) => window.requestAnimationFrame(resolve));
-    heroContainer.style.opacity = '1';
-    transitionCanvas.style.opacity = '0';
-    await new Promise((resolve) => window.setTimeout(resolve, REVEAL_HANDOFF_FADE_MS));
-    transitionCanvas.style.display = 'none';
-    transitionCanvas.style.opacity = '1';
-    transitionCanvas.style.transition = '';
-    heroContainer.style.transition = '';
+    await revealHero(heroContainer, transitionCanvas);
+  }
+}
+
+function commitDestination(sectionIdx, itemIdx) {
+  currentSectionIdx = sectionIdx;
+  currentItemIdx = itemIdx;
+  preparedToGifCanvas = null;
+  preparedToGifKey = null;
+  window.expressiveField?.focusSection(SPA_SECTIONS[sectionIdx].id);
+}
+
+function consumeQueuedNavigation() {
+  const target = queuedTarget;
+  queuedTarget = null;
+  if (target && !isSameTarget(target, {
+    sectionIdx: currentSectionIdx,
+    itemIdx: currentItemIdx
+  })) {
+    void goTo(target.sectionIdx, target.itemIdx, {
+      transitionOptions: target.transitionOptions
+    });
   }
 }
 
 async function goTo(nextSectionIdx, nextItemIdx, navOptions = {}) {
-  if (homeSectionLocked && nextSectionIdx === 0 && currentSectionIdx !== 0) return;
 
   const requestedTarget = { sectionIdx: nextSectionIdx, itemIdx: nextItemIdx };
   const committedTarget = { sectionIdx: currentSectionIdx, itemIdx: currentItemIdx };
-  const shouldLockHomeOnCommit = !homeSectionLocked && currentSectionIdx === 0 && nextSectionIdx !== 0;
   const transitionOptions = navOptions.transitionOptions || { timingProfile: 'releaseLike' };
 
   if (isSameTarget(requestedTarget, committedTarget)) return;
@@ -1133,13 +1025,12 @@ async function goTo(nextSectionIdx, nextItemIdx, navOptions = {}) {
   activeTarget = { ...requestedTarget, transitionOptions };
   await ensureItemAdapter(nextSectionIdx, nextItemIdx);
   stopActiveGifHeroPlayback();
-  stopCurrentHeroSurfaceTracking();
 
   // Invalidate slingshot raster work so late resolves cannot paint the wrong "from" hero.
   pullFromSurfacePromise = null;
   pullToSurfacePromise = null;
   pullFromSurface = null;
-  pullToSurface = null;
+  
 
   // Deactivate outgoing view
   {
@@ -1175,9 +1066,6 @@ async function goTo(nextSectionIdx, nextItemIdx, navOptions = {}) {
           ...transitionOptions,
           onBeforeReveal: async () => {
             closeOverlayForNavigation();
-            if (shouldLockHomeOnCommit) {
-              homeSectionLocked = true;
-            }
             const preparedPlaybackKey = `prepared:${getHeroSurfaceKey(nextSectionIdx, nextItemIdx)}`;
             const canReusePreparedGif =
               preparedTargetCanvas instanceof window.HTMLCanvasElement &&
@@ -1198,10 +1086,7 @@ async function goTo(nextSectionIdx, nextItemIdx, navOptions = {}) {
       console.warn('Hero transition skipped:', err);
     }
 
-    currentSectionIdx = nextSectionIdx;
-    currentItemIdx = nextItemIdx;
-    preparedToGifCanvas = null;
-    preparedToGifKey = null;
+    commitDestination(nextSectionIdx, nextItemIdx);
 
     // Activate incoming view
     {
@@ -1218,24 +1103,14 @@ async function goTo(nextSectionIdx, nextItemIdx, navOptions = {}) {
       updateItemDots(currentSectionIdx, currentItemIdx);
     } else if (!didTransition) {
       closeOverlayForNavigation();
-      if (shouldLockHomeOnCommit) {
-        homeSectionLocked = true;
-      }
       render();
     }
 
   } finally {
     isTransitioning = false;
     activeTarget = null;
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
 
-    if (queuedTarget) {
-      const latest = queuedTarget;
-      queuedTarget = null;
-      if (!isSameTarget(latest, { sectionIdx: currentSectionIdx, itemIdx: currentItemIdx })) {
-        void goTo(latest.sectionIdx, latest.itemIdx, { transitionOptions: latest.transitionOptions || undefined });
-      }
-    }
+    consumeQueuedNavigation();
   }
 }
 
@@ -1280,17 +1155,12 @@ async function gameNavigateWithTransition(direction, navOptions = {}) {
   if (!gameNav) return;
 
   isTransitioning = true;
-  stopCurrentHeroSurfaceTracking();
 
   const fromTarget = gameNav.getFromTarget();
   const toTarget   = gameNav.getToTarget(direction);
 
   try {
-    // From-surface: prefer the continuously-tracked cached surface (fastest path).
-    const fromSurfaceKey = getHeroSurfaceKey(currentSectionIdx, currentItemIdx);
-    const fromSurfaceP = (currentHeroSurface && currentHeroSurfaceKey === fromSurfaceKey)
-      ? Promise.resolve(currentHeroSurface)
-      : (function () {
+    const fromSurfaceP = (function () {
           const probe = gameNav.buildHeroProbe(fromTarget.sectionIdx, fromTarget.itemIdx);
           return probe
             ? rasterizeWithCleanup({ type: 'textElement', element: probe.element, cleanup: probe.cleanup })
@@ -1321,7 +1191,6 @@ async function gameNavigateWithTransition(direction, navOptions = {}) {
     if (gameNav2) gameNav2.commitTo(toTarget.sectionIdx, toTarget.itemIdx);
   } finally {
     isTransitioning = false;
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
   }
 }
 
@@ -1530,7 +1399,7 @@ function assignPullToPromise(surfacePromise) {
   p = surfacePromise
     .then((s) => {
       if (pullToSurfacePromise !== p) return null;
-      pullToSurface = s;
+      
       return s;
     })
     .catch(() => null);
@@ -1574,18 +1443,11 @@ function onSlingshotLock({ direction, pullVector, pullNormalized }) {
     gameModePullItemIdx = target.itemIdx;
     activeTarget = { sectionIdx: currentSectionIdx, itemIdx: currentItemIdx };
 
-    stopCurrentHeroSurfaceTracking();
 
     pullFromSurfacePromise = null;
     pullToSurfacePromise = null;
     pullFromSurface = null;
-    pullToSurface = null;
-
-    // From-surface: use already-cached surface (tracking has been running since entry)
-    const fromSurfaceKey = getHeroSurfaceKey(currentSectionIdx, currentItemIdx);
-    if (currentHeroSurface && currentHeroSurfaceKey === fromSurfaceKey) {
-      pullFromSurface = currentHeroSurface;
-    }
+    
 
     // Kick off async rasterization for both surfaces in parallel.
     // From: live .spa-hero element (the current game hero box) or cached surface.
@@ -1650,12 +1512,12 @@ function onSlingshotLock({ direction, pullVector, pullNormalized }) {
   pullFromSurfacePromise = null;
   pullToSurfacePromise = null;
   pullFromSurface = null;
-  pullToSurface = null;
+  
 
   isPulling       = true;
   isTransitioning = true;
-  pullTargetSectionIdx = target.sectionIdx;
-  pullTargetItemIdx    = target.itemIdx;
+  
+  
   activeTarget = { sectionIdx: target.sectionIdx, itemIdx: target.itemIdx };
 
   // Begin optional adapter hydration as soon as intent locks. The configured
@@ -1663,7 +1525,6 @@ function onSlingshotLock({ direction, pullVector, pullNormalized }) {
   void ensureItemAdapter(target.sectionIdx, target.itemIdx);
 
   stopActiveGifHeroPlayback();
-  stopCurrentHeroSurfaceTracking();
 
   // Deactivate outgoing view
   {
@@ -1676,16 +1537,6 @@ function onSlingshotLock({ direction, pullVector, pullNormalized }) {
 
   // Use the already-cached surface immediately for non-GIF, non-canvas heroes so
   // the first pull frame is visible with no async delay.
-  const fromHeroSpec = getHeroSpec(from.sectionIdx, from.itemIdx);
-  if (
-    !isGifHeroSpec(fromHeroSpec) &&
-    !isProceduralCanvasHero(from.sectionIdx, from.itemIdx) &&
-    currentHeroSurface &&
-    currentHeroSurfaceKey === getHeroSurfaceKey(from.sectionIdx, from.itemIdx)
-  ) {
-    pullFromSurface = currentHeroSurface;
-  }
-
   // Kick off rasterization in parallel. GIF heroes need a fresh live capture;
   // the to-surface always needs fresh rasterization.
   const nextHeroSpec = getHeroSpec(target.sectionIdx, target.itemIdx);
@@ -1742,122 +1593,10 @@ function onSlingshotPull({ pullVector, pullNormalized }) {
   renderPullPreview(pullVector, pullNormalized);
 }
 
-async function onSlingshotRelease({ pullNormalized }) {
-  if (!isPulling) return;
-
-  // ── Game mode: run the same transitionFromPull/transition animation ──────────
-  if (isAsymptoteGameActive) {
-    if (pullNormalized < SLINGSHOT_MIN_RELEASE) {
-      cancelSlingshot();
-      return;
-    }
-
-    let fromSurface, toSurface;
-    try {
-      [fromSurface, toSurface] = await Promise.all([pullFromSurfacePromise, pullToSurfacePromise]);
-    } catch (_) {
-      cancelSlingshot();
-      return;
-    }
-    if (!fromSurface || !toSurface) {
-      cancelSlingshot();
-      return;
-    }
-
-    const targetSecIdx  = gameModePullSecIdx;
-    const targetItemIdx = gameModePullItemIdx;
-    const heroContainer    = document.getElementById('spa-hero-container');
-    const transitionCanvas = document.getElementById('transition-canvas');
-
-    // Re-align canvas to the fully-resolved surface sizes before animating.
-    alignTransitionCanvas(transitionCanvas, fromSurface, toSurface);
-    const ctx = transitionCanvas.getContext('2d');
-
-    try {
-      if (pullPreviewParticles && pullPreviewParticles.length > 0) {
-        const newCW = transitionCanvas.width;
-        const newCH = transitionCanvas.height;
-        const oldCW = pullPreviewCanvasW || (fromSurface.width  + STAGE_PADDING_PX * 2);
-        const oldCH = pullPreviewCanvasH || (fromSurface.height + STAGE_PADDING_PX * 2);
-        const shiftX = (newCW - oldCW) / 2;
-        const shiftY = (newCH - oldCH) / 2;
-        const remapped = (shiftX === 0 && shiftY === 0)
-          ? pullPreviewParticles
-          : pullPreviewParticles.map(p => ({ x: p.x + shiftX, y: p.y + shiftY, color: p.color }));
-        const remappedBase = !pullPreviewParticlesBase ? null
-          : (shiftX === 0 && shiftY === 0)
-            ? pullPreviewParticlesBase.map(p => ({ x: p.x, y: p.y, color: p.color }))
-            : pullPreviewParticlesBase.map(p => ({ x: p.x + shiftX, y: p.y + shiftY, color: p.color }));
-        await new Promise((resolve) => {
-          transitionFromPull(remapped, toSurface, ctx, { fromParticlesBase: remappedBase }, resolve);
-        });
-      } else {
-        await new Promise((resolve) => {
-          transition(fromSurface.canvas, toSurface.canvas, { ctx, fromRegion: fromSurface, toRegion: toSurface }, resolve);
-        });
-      }
-    } catch (_) {
-      cancelSlingshot();
-      return;
-    }
-
-    // Reveal + commit — identical handoff sequence as runHeroTransition / SPA path
-    try {
-      window.__SPA_GameNav?.commitTo?.(targetSecIdx, targetItemIdx);
-
-      heroContainer.style.visibility = 'visible';
-      heroContainer.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-out`;
-      transitionCanvas.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-in`;
-      await new Promise((resolve) => window.requestAnimationFrame(resolve));
-      heroContainer.style.opacity    = '1';
-      transitionCanvas.style.opacity = '0';
-      await new Promise((resolve) => window.setTimeout(resolve, REVEAL_HANDOFF_FADE_MS));
-      transitionCanvas.style.display    = 'none';
-      transitionCanvas.style.opacity    = '1';
-      transitionCanvas.style.transition = '';
-      heroContainer.style.transition    = '';
-
-      cleanupSlingshotPull();
-      startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
-    } catch (err) {
-      console.warn('[game slingshot] release reveal failed:', err);
-      cancelSlingshot();
-    }
-    return;
-  }
-
-  if (pullNormalized < SLINGSHOT_MIN_RELEASE) {
-    cancelSlingshot();
-    runWeakPullTapFallbackIfNeeded();
-    return;
-  }
-
-  // Await surfaces — typically already resolved, but guard against fast swipes
-  let fromSurface, toSurface;
-  try {
-    [fromSurface, toSurface] = await Promise.all([pullFromSurfacePromise, pullToSurfacePromise]);
-  } catch (_) {
-    cancelSlingshot();
-    return;
-  }
-  if (!fromSurface || !toSurface) {
-    cancelSlingshot();
-    return;
-  }
-
-  const targetSectionIdx = pullTargetSectionIdx;
-  const targetItemIdx    = pullTargetItemIdx;
-  const shouldLockHomeOnCommit = !homeSectionLocked && currentSectionIdx === 0 && targetSectionIdx !== 0;
-  const heroContainer    = document.getElementById('spa-hero-container');
-  const transitionCanvas = document.getElementById('transition-canvas');
-
-  // Re-align canvas to actual resolved surface sizes before starting animation.
-  // Resizing the canvas clears it — the animation starts on the next rAF, so
-  // the last pull preview frame remains visible for one frame (seamless handoff).
+async function animatePullRelease(fromSurface, toSurface) {
+  const transitionCanvas = document.getElementById("transition-canvas");
   alignTransitionCanvas(transitionCanvas, fromSurface, toSurface);
-  const ctx = transitionCanvas.getContext('2d');
-
-  try {
+  const ctx = transitionCanvas.getContext("2d");
     if (pullPreviewParticles && pullPreviewParticles.length > 0) {
       // True slingshot: reform directly from the pulled particle positions.
       // The canvas was just re-aligned, so we need to remap particle positions
@@ -1889,6 +1628,86 @@ async function onSlingshotRelease({ pullNormalized }) {
         transition(fromSurface.canvas, toSurface.canvas, { ctx, fromRegion: fromSurface, toRegion: toSurface }, resolve);
       });
     }
+}
+
+async function onSlingshotRelease({ pullNormalized }) {
+  if (!isPulling) return;
+
+  // ── Game mode: run the same transitionFromPull/transition animation ──────────
+  if (isAsymptoteGameActive) {
+    if (pullNormalized < SLINGSHOT_MIN_RELEASE) {
+      cancelSlingshot();
+      return;
+    }
+
+    let fromSurface, toSurface;
+    try {
+      [fromSurface, toSurface] = await Promise.all([pullFromSurfacePromise, pullToSurfacePromise]);
+    } catch (_) {
+      cancelSlingshot();
+      return;
+    }
+    if (!fromSurface || !toSurface) {
+      cancelSlingshot();
+      return;
+    }
+
+    const targetSecIdx  = gameModePullSecIdx;
+    const targetItemIdx = gameModePullItemIdx;
+    const heroContainer    = document.getElementById('spa-hero-container');
+    const transitionCanvas = document.getElementById('transition-canvas');
+
+    // Re-align canvas to the fully-resolved surface sizes before animating.
+    try {
+      await animatePullRelease(fromSurface, toSurface);
+    } catch (_) {
+      cancelSlingshot();
+      return;
+    }
+
+    // Reveal + commit — identical handoff sequence as runHeroTransition / SPA path
+    try {
+      window.__SPA_GameNav?.commitTo?.(targetSecIdx, targetItemIdx);
+
+      await revealHero(heroContainer, transitionCanvas);
+
+      cleanupSlingshotPull();
+    } catch (err) {
+      console.warn('[game slingshot] release reveal failed:', err);
+      cancelSlingshot();
+    }
+    return;
+  }
+
+  if (pullNormalized < SLINGSHOT_MIN_RELEASE) {
+    cancelSlingshot();
+    runWeakPullTapFallbackIfNeeded();
+    return;
+  }
+
+  // Await surfaces — typically already resolved, but guard against fast swipes
+  let fromSurface, toSurface;
+  try {
+    [fromSurface, toSurface] = await Promise.all([pullFromSurfacePromise, pullToSurfacePromise]);
+  } catch (_) {
+    cancelSlingshot();
+    return;
+  }
+  if (!fromSurface || !toSurface) {
+    cancelSlingshot();
+    return;
+  }
+
+  const targetSectionIdx = activeTarget.sectionIdx;
+  const targetItemIdx    = activeTarget.itemIdx;
+  const heroContainer    = document.getElementById('spa-hero-container');
+  const transitionCanvas = document.getElementById('transition-canvas');
+
+  // Re-align canvas to actual resolved surface sizes before starting animation.
+  // Resizing the canvas clears it — the animation starts on the next rAF, so
+  // the last pull preview frame remains visible for one frame (seamless handoff).
+  try {
+    await animatePullRelease(fromSurface, toSurface);
   } catch (_) {
     cancelSlingshot();
     return;
@@ -1909,9 +1728,6 @@ async function onSlingshotRelease({ pullNormalized }) {
 
     closeOverlayForNavigation();
 
-    if (shouldLockHomeOnCommit) {
-      homeSectionLocked = true;
-    }
 
     renderHeroDOM(targetSectionIdx, targetItemIdx, {
       preparedGifCanvas:        canReusePreparedGif ? preparedTargetCanvas : null,
@@ -1920,23 +1736,10 @@ async function onSlingshotRelease({ pullNormalized }) {
     updateSectionNav(targetSectionIdx);
     updateItemDots(targetSectionIdx, targetItemIdx);
 
-    heroContainer.style.visibility = 'visible';
-    heroContainer.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-out`;
-    transitionCanvas.style.transition = `opacity ${REVEAL_HANDOFF_FADE_MS}ms ease-in`;
-    await new Promise((resolve) => window.requestAnimationFrame(resolve));
-    heroContainer.style.opacity   = '1';
-    transitionCanvas.style.opacity = '0';
-    await new Promise((resolve) => window.setTimeout(resolve, REVEAL_HANDOFF_FADE_MS));
-    transitionCanvas.style.display    = 'none';
-    transitionCanvas.style.opacity    = '1';
-    transitionCanvas.style.transition = '';
-    heroContainer.style.transition    = '';
+    await revealHero(heroContainer, transitionCanvas);
 
     // Commit navigation state
-    currentSectionIdx   = targetSectionIdx;
-    currentItemIdx      = targetItemIdx;
-    preparedToGifCanvas = null;
-    preparedToGifKey    = null;
+    commitDestination(targetSectionIdx, targetItemIdx);
 
     // Activate incoming view
     {
@@ -1947,16 +1750,10 @@ async function onSlingshotRelease({ pullNormalized }) {
       }
     }
 
+    const pending = queuedTarget;
     cleanupSlingshotPull();
-    startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
-
-    if (queuedTarget) {
-      const latest = queuedTarget;
-      queuedTarget = null;
-      if (!isSameTarget(latest, { sectionIdx: currentSectionIdx, itemIdx: currentItemIdx })) {
-        void goTo(latest.sectionIdx, latest.itemIdx, { transitionOptions: latest.transitionOptions || undefined });
-      }
-    }
+    queuedTarget = pending;
+    consumeQueuedNavigation();
   } catch (err) {
     console.warn('[slingshot] release reveal failed:', err);
     cancelSlingshot();
@@ -1971,6 +1768,7 @@ function onSlingshotCancel() {
 }
 
 function cancelSlingshot() {
+  if (!isPulling) return;
   const heroContainer    = document.getElementById('spa-hero-container');
   const transitionCanvas = document.getElementById('transition-canvas');
   transitionCanvas.style.display    = 'none';
@@ -1980,7 +1778,6 @@ function cancelSlingshot() {
   heroContainer.style.opacity    = '1';
   heroContainer.style.transition = '';
   cleanupSlingshotPull();
-  startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
 
   // Re-activate current view (slingshot cancelled)
   {
@@ -1997,10 +1794,10 @@ function cleanupSlingshotPull() {
   isTransitioning      = false;
   activeTarget         = null;
   queuedTarget         = null;
-  pullTargetSectionIdx = null;
-  pullTargetItemIdx    = null;
+  
+  
   pullFromSurface      = null;
-  pullToSurface        = null;
+  
   pullFromSurfacePromise    = null;
   pullToSurfacePromise      = null;
   pullPreviewParticlesBase  = null;
@@ -2025,7 +1822,6 @@ render();
   }
 }
 
-startCurrentHeroSurfaceTracking(currentSectionIdx, currentItemIdx);
 
 initSlingshot(document.getElementById('spa-hero-container'), {
   onArm:     onSlingshotArm,
@@ -2035,3 +1831,5 @@ initSlingshot(document.getElementById('spa-hero-container'), {
   onRelease: onSlingshotRelease,
   onCancel:  onSlingshotCancel
 });
+
+window.expressiveField = mountField(SPA_SECTIONS);
